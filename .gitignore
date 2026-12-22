@@ -1,0 +1,59 @@
+# --- Personal data: never commit (this repo is public) ---
+# Corpus / exports of personal files
+data/
+dataset/
+datasets/
+personal/
+exports/
+export/
+*.txt
+!requirements*.txt
+!LICENSE*.txt
+
+# Vector DB and local indexes (contain chunks of personal files)
+chroma_db/
+chroma/
+*.sqlite
+*.sqlite3
+*.db
+*.duckdb
+*.faiss
+*.index
+*.npy
+*.npz
+*.pkl
+*.pickle
+
+# Local models
+*.gguf
+*.bin
+models/
+
+# Secrets / local config
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+config.local.*
+settings.local.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
