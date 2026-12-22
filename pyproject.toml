@@ -1,0 +1,13 @@
+[project]
+name = "simple-rag"
+version = "0.1.0"
+description = "Index local text files into a ChromaDB collection using Ollama embeddings"
+requires-python = ">=3.11"
+dependencies = [
+    "chromadb",
+    "ollama",
+    "tqdm",
+]
+
+[tool.uv]
+package = false
