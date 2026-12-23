@@ -37,6 +37,8 @@ models/
 *.pem
 config.local.*
 settings.local.*
+config.toml
+!config.example.toml
 
 # Python
 __pycache__/
