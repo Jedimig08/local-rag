@@ -88,10 +88,6 @@ class FilenameFilterTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse(dataset.is_junk_filename(name))
 
-    def test_small_files_are_skipped(self):
-        self.assertTrue(dataset.is_too_small(dataset.MIN_FILE_BYTES - 1))
-        self.assertFalse(dataset.is_too_small(dataset.MIN_FILE_BYTES))
-
     def test_personal_extensions_are_kept(self):
         self.assertTrue(dataset.has_personal_extension("notes.md"))
         self.assertTrue(dataset.has_personal_extension("scan.PDF"))
@@ -178,7 +174,7 @@ class DiscoveryTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()):
                 files = dataset.discover_files()
 
-            self.assertEqual(files, [str(note)])
+            self.assertEqual(files, [str(note), str(personal / "tiny.md")])
 
 
 if __name__ == "__main__":

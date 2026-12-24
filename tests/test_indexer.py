@@ -61,6 +61,24 @@ class RateTests(unittest.TestCase):
         self.assertIn("rate", progress.postfixes[-1])
         self.assertTrue(progress.postfixes[-1]["rate"].endswith("/s"))
 
+    def test_chunk_ids_include_extractor_version(self):
+        base = indexer.make_chunk_id(
+            "/tmp/notes.md",
+            "hash",
+            0,
+            extractor="text",
+            extractor_version="1",
+        )
+        changed = indexer.make_chunk_id(
+            "/tmp/notes.md",
+            "hash",
+            0,
+            extractor="text",
+            extractor_version="2",
+        )
+
+        self.assertNotEqual(base, changed)
+
 
 if __name__ == "__main__":
     unittest.main()

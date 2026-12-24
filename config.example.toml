@@ -3,3 +3,41 @@ scan_dirs = [
     "~/Desktop",
     "~/Downloads"
 ]
+
+[models]
+embedding = "all-minilm"
+chat = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest"
+
+[database]
+collection = "computer_files_minilm"
+path = "./chroma_db"
+
+[indexing]
+chunk_size = 1200
+chunk_overlap = 150
+batch_size = 32
+
+[rag]
+top_k = 5
+context_token_budget = 3000
+max_answer_tokens = 512
+
+[extraction]
+enabled_formats = [
+    "text",
+    "html",
+    "xml",
+    "pdf",
+    "docx",
+    "odt",
+    "rtf"
+]
+
+[extraction.sqlite]
+enabled = false
+max_rows_per_table = 10000
+
+# [[extraction.sqlite.databases]]
+# path = "~/Notes/notes.sqlite"
+# tables = ["notes"]
+# columns = ["title", "body"]

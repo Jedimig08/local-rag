@@ -5,18 +5,12 @@ import os
 import time
 import ollama   
 from database import collection
-
-
-# ==========================================
-# CONFIGURATION
-# ==========================================
-
-EMBEDDING_MODEL = "all-minilm"
-
-CHUNK_SIZE = 1200
-CHUNK_OVERLAP = 150
-
-BATCH_SIZE = 32
+from config import (
+    BATCH_SIZE,
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    EMBEDDING_MODEL,
+)
 
 
 def format_rate(byte_count, elapsed_seconds):
@@ -51,7 +45,13 @@ def split_into_chunks(text):
 # GENERATE CHUNK IDs
 # ==========================================
 
-def make_chunk_id(filepath, file_hash, chunk_index):
+def make_chunk_id(
+    filepath,
+    file_hash,
+    chunk_index,
+    extractor="text",
+    extractor_version="1",
+):
 
     identifier = (
         f"{filepath}:"
@@ -59,6 +59,8 @@ def make_chunk_id(filepath, file_hash, chunk_index):
         f"{EMBEDDING_MODEL}:"
         f"{CHUNK_SIZE}:"
         f"{CHUNK_OVERLAP}:"
+        f"{extractor}:"
+        f"{extractor_version}:"
         f"{chunk_index}"
     )
 
@@ -95,7 +97,13 @@ def index_file(file_data, progress=None):
 
     # Generate IDs for the new chunks
     expected_ids = [
-        make_chunk_id(filepath, file_hash, i)
+        make_chunk_id(
+            filepath,
+            file_hash,
+            i,
+            file_data.get("extractor", "text"),
+            file_data.get("extractor_version", "1"),
+        )
         for i in range(len(chunks))
     ]
 
@@ -138,7 +146,13 @@ def index_file(file_data, progress=None):
 
         # Create chunk IDs
         ids = [
-            make_chunk_id(filepath, file_hash, start + i)
+            make_chunk_id(
+                filepath,
+                file_hash,
+                start + i,
+                file_data.get("extractor", "text"),
+                file_data.get("extractor_version", "1"),
+            )
             for i in range(len(batch))
         ]
 

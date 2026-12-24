@@ -5,7 +5,11 @@ description = "Index local text files into a ChromaDB collection using Ollama em
 requires-python = ">=3.11"
 dependencies = [
     "chromadb",
+    "odfpy>=1.4.1",
     "ollama",
+    "pypdf>=7.4.2",
+    "python-docx>=1.2.0",
+    "striprtf>=0.0.35",
     "tqdm",
 ]
 

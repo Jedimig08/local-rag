@@ -1,24 +1,15 @@
 import ollama
-import chromadb
 from pathlib import Path
 
-# Models
-EMBEDDING_MODEL = "all-minilm"
-LANGUAGE_MODEL = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest"
-
-# Database location
-PROJECT_DIR = Path(__file__).resolve().parent
-DB_PATH = PROJECT_DIR / "chroma_db"
-
-# Connect to ChromaDB
-client = chromadb.PersistentClient(
-    path=str(DB_PATH)
+from config import (
+    CHAT_MODEL,
+    CONTEXT_TOKEN_BUDGET,
+    EMBEDDING_MODEL,
+    MAX_ANSWER_TOKENS,
+    TOP_K,
 )
+from database import collection
 
-collection = client.get_or_create_collection(
-    name="computer_files_minilm",
-    metadata={"hnsw:space": "cosine"}
-)
 
 def cosine_similarity(a, b):
   dot_product = sum([x * y for x, y in zip(a, b)])
@@ -26,7 +17,9 @@ def cosine_similarity(a, b):
   norm_b = sum([x ** 2 for x in b]) ** 0.5
   return dot_product / (norm_a * norm_b)
 
-def retrieve(query, top_n=3):
+def retrieve(query, top_n=None):
+    if top_n is None:
+        top_n = TOP_K
 
     # Generate embedding for the user's question
     query_embedding = ollama.embed(
@@ -38,22 +31,53 @@ def retrieve(query, top_n=3):
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=top_n,
-        include=["documents", "distances", "metadatas"]
+        include=["documents", "distances", "metadatas"],
     )
 
-    # Extract chunks and similarities
     retrieved_chunks = []
 
-    for chunk, distance in zip(
+    for chunk_id, chunk, distance, metadata in zip(
+        results['ids'][0],
         results['documents'][0],
-        results['distances'][0]
+        results['distances'][0],
+        results['metadatas'][0],
     ):
         similarity = 1 - distance
 
-        retrieved_chunks.append((chunk, similarity))
+        retrieved_chunks.append({
+            "chunk_id": chunk_id,
+            "text": chunk,
+            "filename": metadata["filename"],
+            "path": metadata["path"],
+            "chunk_index": metadata["chunk_index"],
+            "similarity": similarity,
+        })
 
     return retrieved_chunks
 
+
+def source_path(path):
+    source = Path(path)
+
+    try:
+        return str(source.relative_to(Path.home()))
+    except ValueError:
+        return str(source)
+
+
+def source_reference(source, source_number):
+    return (
+        f"[S{source_number}] "
+        f"{source_path(source['path'])}, "
+        f"chunk {source['chunk_index']}"
+    )
+
+
+def build_context(retrieved_chunks):
+    return "\n\n".join(
+        f"{source_reference(source, index)}\n{source['text']}"
+        for index, source in enumerate(retrieved_chunks, start=1)
+    )
 
 
 # Chatbot
@@ -62,26 +86,32 @@ def main():
     retrieved_knowledge = retrieve(input_query)
 
     print('Retrieved knowledge:')
-    for chunk, similarity in retrieved_knowledge:
-        print(f' - (similarity: {similarity:.2f}) {chunk}')
+    for index, source in enumerate(retrieved_knowledge, start=1):
+        print(
+            f' - (similarity: {source["similarity"]:.2f}) '
+            f'{source_reference(source, index)}'
+        )
 
-    context = '\n'.join(
-        f' - {chunk}' for chunk, similarity in retrieved_knowledge
-    )
+    context = build_context(retrieved_knowledge)
 
     instruction_prompt = f'''You are a helpful chatbot.
-    Use only the following pieces of context to answer the question. Don't make up any new information:
+    Use only the following pieces of context to answer the question.
+    Cite claims using [S1], [S2], etc. Do not make up any new information:
     {context}
     '''
     # print(instruction_prompt)
 
     stream = ollama.chat(
-    model=LANGUAGE_MODEL,
-    messages=[
-        {'role': 'system', 'content': instruction_prompt},
-        {'role': 'user', 'content': input_query},
-    ],
-    stream=True,
+        model=CHAT_MODEL,
+        messages=[
+            {'role': 'system', 'content': instruction_prompt},
+            {'role': 'user', 'content': input_query},
+        ],
+        stream=True,
+        options={
+            'num_ctx': CONTEXT_TOKEN_BUDGET,
+            'num_predict': MAX_ANSWER_TOKENS,
+        },
     )
 
     # print the response from the chatbot in real-time

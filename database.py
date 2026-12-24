@@ -1,9 +1,5 @@
 import chromadb
-from pathlib import Path
-
-# Database location
-PROJECT_DIR = Path(__file__).resolve().parent
-DB_PATH = PROJECT_DIR / "chroma_db"
+from config import COLLECTION_NAME, DB_PATH
 
 # Connect to persistent database
 client = chromadb.PersistentClient(
@@ -12,7 +8,7 @@ client = chromadb.PersistentClient(
 
 # Create or retrieve our collection
 collection = client.get_or_create_collection(
-    name="computer_files_minilm",
+    name=COLLECTION_NAME,
     metadata={"hnsw:space": "cosine"}
 )
 
