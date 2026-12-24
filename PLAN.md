@@ -1,6 +1,6 @@
 # local-rag — plan
 
-Last updated: 2026-12-22
+Last updated: 2026-12-24
 
 This is the full plan: what exists, what the problem is, every option that was
 researched, what each one costs on the target machine, what was decided and
@@ -28,6 +28,12 @@ names, observed models, `top_k`), both versions are kept and flagged.
   representative chunks, LLM summaries, entity databases, exports. Code and
   plans only, unless a derived file has been checked first.
 - No global-question layer is implemented yet.
+- 2026-12-24: the latest Simple-RAG changes were synced here (commit
+  `a1853d9`): central configuration (`config.py`), document extraction
+  (`extraction.py`), and citation-aware retrieval. That completes fixes
+  A–D below; fix E (configurable directory-filter rules) remains open.
+  Both READMEs were updated to match (local-rag `b5366e8`, Simple-RAG
+  `8aa247a`).
 
 ## Problem
 
@@ -75,7 +81,9 @@ matches it, instead of showing the model raw chunks for everything.
 
 | File | Role |
 | --- | --- |
-| `dataset.py` | Discovers and filters personal text files (cache/toolchain/hidden/log filtering), loads file contents |
+| `config.py` | Central configuration: loads `config.toml` (scan dirs, models, database, indexing, RAG limits, extraction) — fix D, done |
+| `extraction.py` | Format-specific text extraction: text, HTML, XML, PDF, DOCX, ODT, RTF, plus allowlisted SQLite (disabled by default) — fix A, done |
+| `dataset.py` | Discovers and filters personal files (cache/toolchain/hidden/log filtering), loads contents via `extraction.py` |
 | `indexer.py` | Chunks files (1,200/150), embeds via Ollama `all-minilm`, incremental upserts into Chroma with stable chunk IDs (hash of path, file hash, embedding model, chunk size, overlap, chunk index); metadata carries filename, path, file hash, chunk index |
 | `database.py` | Chroma persistent client, `chroma_db/`, collection `computer_files_minilm`, cosine distance |
 | `build_database.py` | Entry point: discover files, index them |
@@ -102,9 +110,9 @@ Add new retrieval layers
 | Embeddings | Ollama all-minilm | Reuse |
 | Vector storage | Persistent ChromaDB | Keep |
 | Incremental indexing | Stable IDs and file hashes | Keep |
-| Basic retrieval | main.py, top 3 | Improve |
+| Basic retrieval | main.py, `top_k` from config (example: 5) | Improved (fix C/D) |
 | LLM answering | Ollama, Llama 3.2 1B | Keep initially |
-| Source citations | Not implemented in answers | Add |
+| Source citations | `[S1]`-style references in answers | Done (fix C) |
 | Corpus statistics | Scan report only | Add |
 | Global themes | Not implemented | Add |
 | Entity relationships | Not implemented | Optional |
@@ -136,7 +144,7 @@ The repository review below proposes a slightly different split
 set before writing code (open question) so modules are not created twice
 under two names.
 
-## Fixes to make in the imported code before adding layers
+## Fixes in the imported code before adding layers (A–D done, E open)
 
 From the repository review added in commit `3143513`. These are about the
 imported Simple-RAG code itself, and several of them (citations,
@@ -144,7 +152,10 @@ centralised configuration) are prerequisites for the layers below, not
 optional clean-up.
 
 There are a few issues worth resolving before adding the new architecture.
-### A. Document extraction is not actually implemented for all supported formats
+### A. Document extraction — ✅ done (synced 2026-12-24)
+
+Implemented in Simple-RAG and synced here in commit `a1853d9`: `extraction.py` handles text, HTML, XML, PDF (`pypdf`), DOCX (`python-docx`), ODT (`odfpy`), RTF (`striprtf`), and explicitly configured, allowlisted SQLite (disabled by default), controlled by `extraction.enabled_formats` in `config.toml`, with `tests/test_extraction.py`. Short personal notes are retained (the old `MIN_FILE_BYTES = 256` concern). Original finding kept below for the record.
+
 
 This is the most important one.
 
@@ -177,7 +188,10 @@ Do not necessarily support all these formats immediately. First determine which 
 I would also reconsider MIN_FILE_BYTES = 256. A short personal note can be useful despite being smaller than 256 bytes.
 
 Relevant code: dataset.py.
-### B. The README doesn't match the actual code
+### B. The README doesn't match the actual code — ✅ done (2026-12-24)
+
+Both READMEs were updated on 2026-12-24 (local-rag `b5366e8`, Simple-RAG `8aa247a`): correct entry points (`build_database.py` indexes, `main.py` answers), run commands, and test list. Original finding kept below.
+
 
 There is a small but important documentation inconsistency.
 
@@ -205,7 +219,10 @@ uv run python -m unittest discover -s tests
 
 
 Relevant files: README.md, build_database.py, main.py.
-### C. Retrieval throws away useful source information
+### C. Retrieval throws away useful source information — ✅ done (synced 2026-12-24)
+
+Retrieval now keeps chunk ID, text, filename, path, chunk index, and similarity, assigns `[S1]`-style source references, and asks the chat model to cite claims. Still to apply the same references to cluster-card representative chunks when layer 3 exists. Original finding kept below.
+
 
 Your Chroma query already requests:
 ```python
@@ -237,7 +254,10 @@ Then give every retrieved source a reference such as:
 Ask the model to cite its claims using [S1], [S2], etc.
 
 This should be applied to both vector retrieval and representative chunks from your future cluster cards.
-### D. Configuration is scattered
+### D. Configuration is scattered — ✅ done (synced 2026-12-24)
+
+`config.py` centralises `config.toml` (scan dirs, models, database, indexing, RAG limits, extraction); `config.example.toml` carries the values below, including `top_k = 5`. `database.py` is the single place opening ChromaDB (`main.py` and `indexer.py` import its collection). Original finding kept below.
+
 
 Currently:
 - indexer.py defines the embedding model and chunking.
@@ -274,7 +294,9 @@ max_answer_tokens = 512
 These are initial configuration values, not measured optimal settings.
 
 Also make database.py the single place responsible for opening ChromaDB. main.py currently constructs another client and collection rather than reusing the database module.
-### E. Review the directory filters
+### E. Review the directory filters — still open
+
+Not yet done: `docs`/`examples`/`vendor` are still excluded globally by name in `dataset.py`.
 
 Your filtering is quite comprehensive, which is good.
 
@@ -675,12 +697,10 @@ model, and run a sample — and the speed part is already measured.
 
 ## Build order
 
-- [ ] 0. Prerequisite fixes from the repository review: retain source
-      metadata and cite sources in retrieval (fix C), centralise
-      configuration so indexing and querying cannot use different embedding
-      models (fix D), correct README entry points/test path (fix B), and
-      decide document extraction from the corpus format proportions
-      (fix A) before assuming PDF/DOCX/etc. are indexed.
+- [x] 0. Prerequisite fixes A–D from the repository review (extraction,
+      README, citations, central config) — done in Simple-RAG and synced
+      2026-12-24. Fix E (configurable directory-filter rules) remains open
+      and can be done alongside layer 2.
 - [ ] 1. Confirm actual Chroma chunk count and corpus stats (read-only
       inspection; print counts/extensions/metadata keys, no document text).
 - [ ] 2. Statistics/metadata layer (`stats.py`) + extractive cluster cards
@@ -725,13 +745,13 @@ model, and run a sample — and the speed part is already measured.
 - Import `uv.lock` from Simple-RAG, or regenerate it here?
 - Which module naming set: `stats.py`/`clusters.py`/`summaries.py`, or the
   review's `statistics.py`/`cluster_builder.py`/`cluster_cards.py`/
-  `extractors.py`/`retrieval.py`/`answer.py`?
+  `retrieval.py`/`answer.py`? (`extractors.py` is settled: the synced code
+  uses `extraction.py`.)
 - Corpus format proportions: how much of the 34–44 MB is PDF/DOCX/ODT/RTF/
-  SQLite vs plain text? Decides whether extractors (fix A) are urgent.
-  Also: keep or lower `MIN_FILE_BYTES = 256`?
+  SQLite vs plain text? (Extractors now exist — fix A — so this now only
+  affects expected index size/quality, not urgency.)
 - Directory filters: move global `docs`/`examples`/`vendor` exclusions to
   configurable path rules (fix E)?
-- Verify the models actually in the imported code: the review observed
-  `all-minilm` embeddings, Llama 3.2 1B chat and top-3 retrieval; confirm
-  against the current code before centralising configuration (fix D), and
-  decide `top_k` (review config example uses 5).
+- ~~Verify models / decide `top_k`~~ — resolved by fix D: `config.toml`
+  holds `all-minilm` embeddings, Llama 3.2 1B chat, `top_k = 5` (initial
+  values, not measured optima).
