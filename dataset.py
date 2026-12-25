@@ -445,8 +445,8 @@ def discover_files():
     # --------------------------------------
 
     print("\n========== SCAN COMPLETE ==========")
-    print(f"Files discovered:       {scanned}")
-    print(f"Data files:             {len(readable_files)}")
+    print(f"Candidate files:        {scanned}")
+    print(f"Readable data files:    {len(readable_files)}")
     print(f"Log files skipped:      {log_files}")
     print(f"Unreadable files:       {unreadable_files}")
     print(f"Hidden dirs skipped:    {hidden_directories}")
