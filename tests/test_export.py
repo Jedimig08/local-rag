@@ -1,4 +1,5 @@
 import io
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -190,6 +191,23 @@ class CopyTests(unittest.TestCase):
 
             self.assertEqual((copied, unchanged, failed), (1, 0, 0))
             self.assertFalse(destination.exists())
+
+
+class MainTests(unittest.TestCase):
+
+    def test_destination_is_selected_before_discovery(self):
+        with mock.patch.object(
+            sys, "argv", ["export.py"]
+        ), mock.patch.object(
+            export,
+            "select_destination",
+            side_effect=RuntimeError("No mounted USB drive found."),
+        ), mock.patch.object(
+            export, "discover_files"
+        ) as discover, redirect_stdout(io.StringIO()):
+            export.main()
+
+        discover.assert_not_called()
 
 
 if __name__ == "__main__":

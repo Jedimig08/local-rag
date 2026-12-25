@@ -210,16 +210,16 @@ def main():
     )
     args = parser.parse_args()
 
-    files = discover_files()
-
-    if not files:
-        print("No files found to export.")
-        return
-
     try:
         destination = select_destination(args.usb, args.local_dir)
     except RuntimeError as error:
         print(f"Cannot select destination: {error}")
+        return
+
+    files = discover_files()
+
+    if not files:
+        print("No files found to export.")
         return
 
     print(f"\nExport destination: {destination}")
