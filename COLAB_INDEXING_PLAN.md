@@ -1,15 +1,19 @@
-# Colab indexing plan (notebook only)
+# Colab indexing plan (v2: notebook + Python code)
 
-Status: **plan only — the notebook is not in the repo yet.**
+Status: **plan only — not implemented yet.**
 Updated 2026-12-25.
 
 ## Goal
 
 Index on Google Colab instead of the Surface Pro 7 during development, every
 time a re-index is needed, to save time. The dataset is just text files and
-not big (roughly 34-44 MB), so the design stays as simple as possible:
+not big (roughly 34-44 MB).
 
-**One notebook + one Google Drive folder. No indexing-code changes.**
+For Miguel, the end result is still just a notebook: open it in Colab, press
+**Run all**, get the finished index back. The difference from a
+notebook-only version is underneath: the notebook cells stay small and call
+normal Python files in the repo, and the indexing code is improved so the
+index works cleanly back on the Surface.
 
 ## Drive layout
 
@@ -27,47 +31,73 @@ text, metadata, IDs, and Chroma's search index, all inside `chroma_db`.
 ## What Miguel does
 
 1. Put/update the text files in `MyDrive/local-rag-colab/dataset/`.
-2. Open the notebook in Colab and press **Run all**.
+2. Open `colab_index.ipynb` in Colab and press **Run all**.
 3. Wait for indexing.
 4. Get `local-rag-results.zip` back from Drive (the notebook also triggers a
    browser download), unzip it on the Surface, and replace `chroma_db`.
    Do not replace the local `config.toml` with the Colab one in the zip.
 
-## What the notebook does
+One-time local setup: give the dataset root the same name in the Surface
+`config.toml` as on Colab, so both machines call the same file
+`dataset/notes/a.md` even though the real folders differ:
 
-Settings cell:
+```toml
+scan_dirs = [
+    { name = "dataset", path = "C:/wherever/the/dataset/is" }
+]
+```
+
+## What happens when Run all is pressed
+
+The notebook cells only do three things: hold the settings, mount Drive and
+clone/pull the repo, then run `colab_index.py` and download the results.
+Settings:
 
 ```python
 DRIVE_DIR = "/content/drive/MyDrive/local-rag-colab"
-DATASET_DIR = f"{DRIVE_DIR}/dataset"
-RESULTS_ZIP = f"{DRIVE_DIR}/local-rag-results.zip"
 FRESH_INDEX = False        # True = ignore previous index, rebuild all
 WITH_CHAT_MODEL = False    # True = also pull chat model for main.py
 DOWNLOAD_RESULTS = True    # also download results zip in the browser
 ```
 
-Then, in order:
+`colab_index.py` (stdlib-only, so it runs before dependencies exist) then:
 
-1. Mount Drive; check `dataset/` exists; report file count and size.
-2. Clone or pull `Jedimig08/local-rag`; run `uv sync --python 3.11`.
-3. Copy `dataset/` from Drive to `/content/dataset` on Colab local disk.
-   Indexing reads the local copy, not the slow Drive mount. At this size
-   the copy is quick compared with embedding.
-4. Restore the previous `chroma_db` from `local-rag-results.zip` in Drive
+1. Checks `dataset/` exists in Drive; reports file count and size.
+2. Copies it to `/content/dataset` on Colab local disk. Indexing reads the
+   local copy, not the slow Drive mount.
+3. Restores the previous `chroma_db` from `local-rag-results.zip` in Drive
    when present, so unchanged files are skipped. `FRESH_INDEX = True`
-   deletes it and rebuilds from scratch (use after changing the embedding
-   model or chunking).
-5. Generate a Colab `config.toml` from `config.example.toml` with
-   `scan_dirs = ["/content/dataset"]` and `batch_size = 128`.
-6. Install/start Ollama; pull `all-minilm` (chat model only if
-   `WITH_CHAT_MODEL = True`).
-7. Run the existing indexer, answering its confirmation prompt:
-   `printf 'y\n' | uv run python build_database.py`.
-8. Zip `chroma_db/` plus the Colab `config.toml` into
-   `local-rag-results.zip`, save it back to Drive, and download it.
+   deletes it and rebuilds (use after changing model or chunking).
+4. Generates a Colab `config.toml` with a named `dataset` scan root and
+   `batch_size = 128`; installs dependencies with `uv sync --python 3.11`.
+5. Installs/starts Ollama; pulls `all-minilm` (chat model only if asked).
+6. Runs the indexer: `uv run python build_database.py --yes --prune-missing`.
+7. Zips `chroma_db/` plus the Colab `config.toml` into
+   `local-rag-results.zip`, saves it back to Drive, and downloads it.
 
-Optional last cell: ask one question in Colab with `main.py` when the chat
-model was pulled.
+## Code changes in the repo
+
+- `colab_index.ipynb` (new): the small notebook Miguel opens.
+- `colab_index.py` (new): the automation above, testable outside Colab.
+- `config.py`: `scan_dirs` entries may be named roots
+  (`{ name = "dataset", path = "..." }`); plain paths still work and
+  default the name to the folder name.
+- `dataset.py`: `logical_path()` maps a file to
+  `dataset/notes/a.md` — same on every machine when the root name matches.
+- `indexer.py`: chunk IDs and metadata use the logical path, so citations
+  and incremental indexing match between Colab and Surface with no
+  duplicates. Legacy absolute-path chunks are cleaned up on re-index.
+  `prune_missing()` deletes chunks for files removed from the dataset,
+  only for configured roots and only after a failure-free run.
+- `build_database.py`: `--yes` skips the confirmation prompt;
+  `--prune-missing` enables pruning. Interactive use is unchanged.
+- `config.example.toml`, `README.md`: named-root example and Colab section.
+- Tests: named roots, logical paths, config rendering, dataset copy/zip
+  safety, prune scope, automation flags.
+
+This code was prepared and tested locally once already (31 tests passed with
+stubbed Chroma/Ollama/extraction), then set aside in favour of reviewing
+this plan first. It has not been executed on Colab itself.
 
 ## How the database gets back
 
@@ -79,30 +109,26 @@ Colab chroma_db -> local-rag-results.zip -> Drive + browser download
                 -> unzip on Surface -> replace local chroma_db
 ```
 
-Drive is also the safety copy: if the Colab runtime dies before the
-download, the results zip is still in Drive. Next session, the notebook
-restores it and the indexer skips unchanged files (same path, content hash,
-model, chunk settings, extractor), re-embeds changed files, and leaves
-deleted files' chunks behind until a fresh rebuild.
+Drive is also the safety copy if the runtime dies before the download, and
+the source of the previous index for incremental runs: unchanged files are
+skipped, changed files re-embedded, deleted files pruned.
 
-## Known limitations (accepted for v1)
+## Known limitations
 
-- Stored paths are `/content/dataset/...`, so citations show Colab paths
-  and later local indexing may duplicate chunks. Fixing that needs the
-  portable logical-path code change, deferred until the round trip is
-  routine.
-- No pruning of deleted files; use `FRESH_INDEX = True` to clean up.
 - Unzipping and swapping `chroma_db` on the Surface is manual. A local
-  importer script could automate it later.
-- Notebook cells are syntax-checked but not yet executed on Colab; the
-  first real run is a smoke test.
+  importer script with an index manifest could automate it later.
+- The root name must match in both configs; differently named roots are
+  treated as different datasets.
+- First real Colab run is a smoke test; record indexing time vs Surface.
 
 ## Implementation checklist
 
-1. Add the notebook as `colab_drive_folder.ipynb` in the repo (cells as
-   described above; exact prepared version was syntax-checked locally).
-2. Miguel creates `MyDrive/local-rag-colab/dataset/` with the text files.
-3. Smoke-test one Colab run; record indexing time vs the Surface.
-4. Download the results, swap `chroma_db`, and confirm `main.py` answers
-   with citations.
-5. Only then consider v2: portable paths, pruning, local importer.
+1. Re-read current repo files/commits; rebuild the prepared change if
+   `main` has moved.
+2. Apply the code changes above; run the full test suite with real
+   dependencies (`uv run python -m unittest discover -s tests`).
+3. Push as one commit; read files back; report the commit.
+4. Miguel creates `MyDrive/local-rag-colab/dataset/`, sets the local root
+   name to `dataset`, and smoke-tests one Colab run.
+5. Confirm the downloaded index answers on the Surface with citations, and
+   that a second Colab run skips unchanged files.
