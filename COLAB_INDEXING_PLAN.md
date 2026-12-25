@@ -1,7 +1,7 @@
 # Automatic Colab indexing plan
 
 Status: **proposed plan only — not implemented in this repository yet.**
-Written 2026-12-25 against `main` at commit `0ad046f`
+Written 2026-12-25 against `main` at commit `0ad046f`; updated later that day after Miguel simplified the design to a notebook-only Google Drive folder workflow (repo had since moved to `3281251` with unrelated export.py changes; this plan file was unchanged)
 ("changed filters to exclude configured path patterns").
 
 Miguel's goal: during development, index on Google Colab instead of on the
@@ -13,6 +13,76 @@ the next session.
 The code in the appendices is the exact code Muse prepared and tested
 locally. A push containing it was declined, so none of it has landed. This
 file exists so Miguel can read the design and the code first and decide.
+
+
+## Updated recommendation: notebook-only, Drive folder (v1)
+
+Miguel simplified the design after reviewing the first version: the dataset
+is just text files and not big (roughly 34-44 MB), so there is no need to zip
+the dataset or change the indexing code first. The recommended v1 is **one
+notebook plus one Google Drive folder**:
+
+```text
+MyDrive/local-rag-colab/
+    dataset/                  <- normal folder of .txt files
+    local-rag-results.zip     <- finished index, saved back by Colab
+```
+
+What Miguel does:
+
+1. Put/update the text files in `MyDrive/local-rag-colab/dataset/`.
+2. Open the notebook in Colab and press **Run all**.
+3. Wait for indexing.
+4. Get `local-rag-results.zip` back from Drive (the notebook also triggers a
+   browser download), unzip it on the Surface, and replace `chroma_db`.
+   Do not replace the local `config.toml` with the Colab one in the zip.
+
+What the notebook does automatically:
+
+1. Mounts Drive and checks the dataset folder exists, reporting file count
+   and size.
+2. Clones or pulls this repo and runs `uv sync --python 3.11`.
+3. Copies `dataset/` from Drive to `/content/dataset` on Colab local disk.
+   Indexing reads the local copy, not the slow Drive mount. At this dataset
+   size the copy is quick compared with embedding; zipping the dataset is
+   unnecessary.
+4. Restores the previous `chroma_db` from `local-rag-results.zip` in Drive
+   when present, so unchanged files are skipped on later runs.
+   `FRESH_INDEX = True` ignores it and rebuilds from scratch.
+5. Generates a Colab `config.toml` from `config.example.toml` with
+   `scan_dirs = ["/content/dataset"]` and `batch_size = 128`.
+6. Installs/starts Ollama and pulls `all-minilm` (chat model only when
+   `WITH_CHAT_MODEL = True`).
+7. Runs the existing indexer with `printf 'y\n' | uv run python
+   build_database.py`, answering its confirmation prompt.
+8. Zips the whole `chroma_db` folder plus the Colab `config.toml` into
+   `local-rag-results.zip`, saves it back to Drive, and downloads it.
+
+Why the results are a zip even though the dataset is not: `chroma_db` is a
+folder of many internal Chroma files. One zip moves atomically and safely;
+copying it file-by-file through the Drive mount is slow and can leave a
+half-copied database if the runtime dies. Raw embeddings alone are not
+exported, because the app also needs chunk text, metadata, IDs, and Chroma's
+search index, all of which live in `chroma_db`.
+
+Known v1 limitations, accepted for now:
+
+- No code changes, so stored paths are still `/content/dataset/...`.
+  Citations show Colab paths, and later local indexing may duplicate chunks.
+  The portable logical-path design below (v2) fixes that if the
+  Colab-to-Surface round trip becomes routine.
+- No pruning: chunks for deleted files remain until a fresh rebuild. The
+  v2 `--prune-missing` flag addresses that.
+- The return step is manual: unzip the results and swap `chroma_db` on the
+  Surface. Colab cannot write directly to the PC. A local importer script
+  with an index manifest is a possible later addition.
+- The notebook cells are syntax-checked but not yet executed on Colab.
+
+The exact v1 notebook is Appendix E. Everything after this section is the
+original fuller design (v2: `colab_index.py` driver, portable logical
+paths, prune, tests), kept for reference if Miguel wants the more automatic
+and portable version later. Where v1 and v2 disagree, v1 is the current
+recommendation.
 
 ## The problem
 
@@ -1236,4 +1306,201 @@ class ColabIndexTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+```
+
+## Appendix E: v1 notebook `colab_drive_folder.ipynb` (exact prepared notebook)
+
+```json
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# local-rag: Colab indexing from a Google Drive folder\n",
+    "\n",
+    "Put the text dataset in `MyDrive/local-rag-colab/dataset/`, then Run all. The notebook copies it into Colab, indexes with the existing local-rag code, and saves `local-rag-results.zip` back to Drive.\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "# Settings\n",
+    "DRIVE_DIR = \"/content/drive/MyDrive/local-rag-colab\"\n",
+    "DATASET_DIR = f\"{DRIVE_DIR}/dataset\"          # normal folder of .txt files\n",
+    "RESULTS_ZIP = f\"{DRIVE_DIR}/local-rag-results.zip\"\n",
+    "FRESH_INDEX = False        # True = ignore previous results and rebuild\n",
+    "WITH_CHAT_MODEL = False    # True = also pull chat model for main.py\n",
+    "DOWNLOAD_RESULTS = True    # also download the results zip in the browser\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "from pathlib import Path\n",
+    "from google.colab import drive\n",
+    "\n",
+    "drive.mount(\"/content/drive\")\n",
+    "drive_dir = Path(DRIVE_DIR)\n",
+    "dataset_dir = Path(DATASET_DIR)\n",
+    "drive_dir.mkdir(parents=True, exist_ok=True)\n",
+    "if not dataset_dir.is_dir():\n",
+    "    raise FileNotFoundError(f\"Dataset folder not found: {dataset_dir}\")\n",
+    "files = [p for p in dataset_dir.rglob(\"*\") if p.is_file()]\n",
+    "print(f\"Dataset: {len(files)} files, {sum(p.stat().st_size for p in files)/1e6:.1f} MB\")\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import os, subprocess, sys\n",
+    "from pathlib import Path\n",
+    "\n",
+    "repo = Path(\"/content/local-rag\")\n",
+    "if repo.exists():\n",
+    "    subprocess.run([\"git\", \"-C\", str(repo), \"pull\", \"--ff-only\"], check=True)\n",
+    "else:\n",
+    "    subprocess.run([\"git\", \"clone\", \"https://github.com/Jedimig08/local-rag.git\", str(repo)], check=True)\n",
+    "os.chdir(repo)\n",
+    "subprocess.run([sys.executable, \"-m\", \"pip\", \"install\", \"-q\", \"uv\"], check=True)\n",
+    "subprocess.run([\"uv\", \"sync\", \"--python\", \"3.11\"], check=True)\n",
+    "print(\"Repo ready:\", repo)\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import re, shutil, zipfile\n",
+    "from pathlib import Path\n",
+    "\n",
+    "# Copy the Drive folder to Colab local disk; do not index through Drive mount.\n",
+    "local_dataset = Path(\"/content/dataset\")\n",
+    "if local_dataset.exists():\n",
+    "    shutil.rmtree(local_dataset)\n",
+    "shutil.copytree(DATASET_DIR, local_dataset)\n",
+    "print(\"Copied dataset to\", local_dataset)\n",
+    "\n",
+    "# Restore previous index for incremental indexing, unless rebuilding fresh.\n",
+    "db_dir = Path.cwd() / \"chroma_db\"\n",
+    "if FRESH_INDEX and db_dir.exists():\n",
+    "    shutil.rmtree(db_dir)\n",
+    "results_zip = Path(RESULTS_ZIP)\n",
+    "if not FRESH_INDEX and not db_dir.exists() and results_zip.is_file():\n",
+    "    with zipfile.ZipFile(results_zip) as archive:\n",
+    "        archive.extractall(Path.cwd())\n",
+    "    print(\"Restored previous chroma_db from Drive\")\n",
+    "\n",
+    "# Generate Colab config from the example; no code changes.\n",
+    "example = Path(\"config.example.toml\").read_text(encoding=\"utf-8\")\n",
+    "config = re.sub(r\"(?ms)^scan_dirs\\s*=\\s*\\[.*?^\\]\", 'scan_dirs = [\"/content/dataset\"]', example, count=1)\n",
+    "config = re.sub(r\"(?m)^batch_size\\s*=.*$\", \"batch_size = 128\", config, count=1)\n",
+    "Path(\"config.toml\").write_text(config, encoding=\"utf-8\")\n",
+    "print(\"Wrote config.toml\")\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import subprocess, time, urllib.request\n",
+    "\n",
+    "install_url = \"https://\" + \"ollama\" + \".com/install.sh\"\n",
+    "subprocess.run(f\"curl -fsSL {install_url} | sh\", shell=True, check=True)\n",
+    "subprocess.Popen([\"ollama\", \"serve\"], stdout=open(\"/content/ollama.log\", \"ab\"), stderr=subprocess.STDOUT)\n",
+    "for _ in range(60):\n",
+    "    try:\n",
+    "        urllib.request.urlopen(\"http://127.0.0.1:11434/api/tags\", timeout=2)\n",
+    "        break\n",
+    "    except Exception:\n",
+    "        time.sleep(1)\n",
+    "else:\n",
+    "    raise RuntimeError(\"Ollama did not start; see /content/ollama.log\")\n",
+    "subprocess.run([\"ollama\", \"pull\", \"all-minilm\"], check=True)\n",
+    "if WITH_CHAT_MODEL:\n",
+    "    subprocess.run([\"ollama\", \"pull\", \"hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest\"], check=True)\n",
+    "print(\"Ollama ready\")\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import subprocess\n",
+    "\n",
+    "# Existing indexer; printf answers its confirmation prompt.\n",
+    "subprocess.run(\"printf 'y\\n' | uv run python build_database.py\", shell=True, check=True)\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import shutil, zipfile\n",
+    "from pathlib import Path\n",
+    "\n",
+    "results_zip = Path(\"/content/local-rag-results.zip\")\n",
+    "if results_zip.exists():\n",
+    "    results_zip.unlink()\n",
+    "with zipfile.ZipFile(results_zip, \"w\", compression=zipfile.ZIP_DEFLATED) as archive:\n",
+    "    for path in sorted(Path(\"chroma_db\").rglob(\"*\")):\n",
+    "        if path.is_file():\n",
+    "            archive.write(path, path.relative_to(Path.cwd()))\n",
+    "    archive.write(\"config.toml\", \"config.toml\")\n",
+    "shutil.copy2(results_zip, RESULTS_ZIP)\n",
+    "print(f\"Saved {RESULTS_ZIP} ({results_zip.stat().st_size/1e6:.1f} MB)\")\n",
+    "if DOWNLOAD_RESULTS:\n",
+    "    from google.colab import files\n",
+    "    files.download(str(results_zip))\n"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "## Optional: ask one question in Colab\n",
+    "\n",
+    "Set `WITH_CHAT_MODEL = True` in the settings cell and rerun from the Ollama cell, then uncomment the next cell.\n"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "# !printf 'What is this dataset about?\\n' | uv run python main.py\n"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
 ```
