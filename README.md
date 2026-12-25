@@ -67,6 +67,10 @@ scan_dirs = [
     "~/Desktop",
     "~/Downloads"
 ]
+exclude_patterns = [
+    "**/app/src/main/assets/**",
+    "**/gradle/**"
+]
 
 [models]
 embedding = "all-minilm"
@@ -111,6 +115,11 @@ max_rows_per_table = 10000
 the filters described below remove the useless files. Narrow `scan_dirs` to
 speed up the scan.
 
+`exclude_patterns` uses glob patterns matched against absolute paths. Patterns
+ending in `/**` also match the directory itself, so they can prune whole
+subtrees. Use path patterns for project-specific generated or asset directories
+instead of globally excluding common directory names.
+
 Filtering is controlled by constants at the top of `dataset.py`:
 
 | Setting | Effect |
@@ -121,6 +130,7 @@ Filtering is controlled by constants at the top of `dataset.py`:
 | `TOOLCHAIN_DIR_PREFIXES` | Name prefixes pruned as toolchains (`esp-idf`). |
 | `LOG_DIRS` | Directory names pruned as log folders (`log`, `logs`, `logging`). |
 | `JUNK_FILENAME_PATTERN` | Filename patterns skipped: licenses/notices, `CMakeLists.txt`, Android resource XML, generated JS/HTML, `keywords.txt`, CI/YAML metadata, etc. |
+| `exclude_patterns` | Absolute-path glob patterns pruned during discovery, for example Android assets and Gradle metadata. |
 
 ## How the code works
 

@@ -47,6 +47,24 @@ class DirectoryFilterTests(unittest.TestCase):
             dataset.is_project_directory(dataset.PROJECT_DIR.parent)
         )
 
+    def test_configured_path_patterns_are_skipped(self):
+        patterns = (
+            "**/app/src/main/assets/**",
+            "**/gradle/**",
+        )
+
+        with mock.patch.object(dataset, "EXCLUDE_PATTERNS", patterns):
+            self.assertTrue(dataset.is_excluded_path(
+                "/home/user/Work/CommandHub/"
+                "app/src/main/assets/web/camera_hub.html"
+            ))
+            self.assertTrue(dataset.is_excluded_path(
+                "/home/user/Work/CommandHub/gradle/libs.versions.toml"
+            ))
+            self.assertFalse(dataset.is_excluded_path(
+                "/home/user/Work/CommandHub/app/src/main/java/Main.kt"
+            ))
+
 
 class FilenameFilterTests(unittest.TestCase):
 
@@ -170,7 +188,28 @@ class DiscoveryTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            assets = root / "project" / "app" / "src" / "main" / "assets"
+            assets.mkdir(parents=True)
+            (assets / "camera_hub.html").write_text(
+                "<html>asset</html>\n",
+                encoding="utf-8",
+            )
+            gradle = root / "project" / "gradle"
+            gradle.mkdir()
+            (gradle / "libs.versions.toml").write_text(
+                "[versions]\n",
+                encoding="utf-8",
+            )
+
             with mock.patch.object(dataset, "SCAN_DIRS", [root]), \
+                    mock.patch.object(
+                        dataset,
+                        "EXCLUDE_PATTERNS",
+                        (
+                            "**/app/src/main/assets/**",
+                            "**/gradle/**",
+                        ),
+                    ), \
                     redirect_stdout(io.StringIO()):
                 files = dataset.discover_files()
 

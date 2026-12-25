@@ -1,10 +1,11 @@
 
 import os
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from tqdm import tqdm
-from config import PROJECT_DIR, SCAN_DIRS
+from config import EXCLUDE_PATTERNS, PROJECT_DIR, SCAN_DIRS
 from extraction import ExtractionError, extract_file
 
 
@@ -205,6 +206,17 @@ def is_project_directory(path):
     return os.path.abspath(path) == str(PROJECT_DIR)
 
 
+def is_excluded_path(filepath):
+    normalized = os.path.abspath(filepath).replace(os.sep, "/")
+    candidates = (normalized, normalized + "/")
+
+    return any(
+        fnmatchcase(candidate, pattern)
+        for candidate in candidates
+        for pattern in EXCLUDE_PATTERNS
+    )
+
+
 def is_junk_filename(name):
     return bool(JUNK_FILENAME_PATTERN.fullmatch(name))
 
@@ -310,6 +322,7 @@ def discover_files():
     log_directories = 0
     unsupported_files = 0
     junk_files = 0
+    excluded_paths = 0
 
     print("\nScanning configured directories:\n")
 
@@ -362,6 +375,10 @@ def discover_files():
                         project_directories += 1
                         continue
 
+                    if is_excluded_path(directory_path):
+                        excluded_paths += 1
+                        continue
+
                     if is_hidden_directory(directory):
                         hidden_directories += 1
                         continue
@@ -385,6 +402,10 @@ def discover_files():
                     progress.update(1)
 
                     if os.path.islink(filepath):
+                        continue
+
+                    if is_excluded_path(filepath):
+                        excluded_paths += 1
                         continue
 
                     try:
@@ -455,6 +476,7 @@ def discover_files():
     print(f"Log dirs skipped:       {log_directories}")
     print(f"Junk filenames skipped: {junk_files}")
     print(f"Unsupported files:      {unsupported_files}")
+    print(f"Configured paths skipped: {excluded_paths}")
 
     print("-----------------------------------")
     print(f"Total size scanned:     {format_size(total_size)}")

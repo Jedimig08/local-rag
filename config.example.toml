@@ -3,6 +3,10 @@ scan_dirs = [
     "~/Desktop",
     "~/Downloads"
 ]
+exclude_patterns = [
+    "**/app/src/main/assets/**",
+    "**/gradle/**"
+]
 
 [models]
 embedding = "all-minilm"

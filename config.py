@@ -26,6 +26,7 @@ SCAN_DIRS = [
     Path(folder).expanduser()
     for folder in CONFIG["scan_dirs"]
 ]
+EXCLUDE_PATTERNS = CONFIG.get("exclude_patterns", [])
 
 EMBEDDING_MODEL = CONFIG["models"]["embedding"]
 CHAT_MODEL = CONFIG["models"]["chat"]
