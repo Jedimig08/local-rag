@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from tqdm import tqdm
@@ -208,6 +209,11 @@ def main():
         action="store_true",
         help="Discover and report files without copying"
     )
+
+    if len(sys.argv) == 1:
+        parser.print_help()
+        return
+
     args = parser.parse_args()
 
     try:

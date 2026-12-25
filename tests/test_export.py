@@ -195,9 +195,27 @@ class CopyTests(unittest.TestCase):
 
 class MainTests(unittest.TestCase):
 
-    def test_destination_is_selected_before_discovery(self):
+    def test_no_arguments_prints_help(self):
+        output = io.StringIO()
+
         with mock.patch.object(
             sys, "argv", ["export.py"]
+        ), mock.patch.object(
+            export, "select_destination"
+        ) as select, mock.patch.object(
+            export, "discover_files"
+        ) as discover, redirect_stdout(output):
+            export.main()
+
+        select.assert_not_called()
+        discover.assert_not_called()
+        self.assertIn("--usb", output.getvalue())
+        self.assertIn("--dir", output.getvalue())
+        self.assertIn("--dry-run", output.getvalue())
+
+    def test_destination_is_selected_before_discovery(self):
+        with mock.patch.object(
+            sys, "argv", ["export.py", "--usb"]
         ), mock.patch.object(
             export,
             "select_destination",
