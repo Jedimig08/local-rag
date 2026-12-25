@@ -7,7 +7,6 @@ personal/
 exports/
 export/
 *.txt
-!requirements*.txt
 !LICENSE*.txt
 
 # Vector DB and local indexes (contain chunks of personal files)
