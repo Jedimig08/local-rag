@@ -1,7 +1,0 @@
-chromadb
-odfpy
-ollama
-pypdf
-python-docx
-striprtf
-tqdm
