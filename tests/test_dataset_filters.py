@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import dataset
+from config import ScanRoot
 
 
 class DirectoryFilterTests(unittest.TestCase):
@@ -156,6 +157,20 @@ class FilenameFilterTests(unittest.TestCase):
 
 
 class DiscoveryTests(unittest.TestCase):
+
+    def test_logical_path_uses_named_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "dataset"
+            file_path = root / "notes" / "a.md"
+
+            with mock.patch.object(
+                dataset,
+                "SCAN_ROOTS",
+                [ScanRoot(name="dataset", path=root)],
+            ):
+                logical = dataset.logical_path(file_path)
+
+            self.assertEqual(logical, "dataset/notes/a.md")
 
     def test_discovery_keeps_only_personal_files(self):
         with tempfile.TemporaryDirectory() as tmp:

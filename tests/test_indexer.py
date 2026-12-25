@@ -1,9 +1,11 @@
 import io
 import unittest
+from pathlib import Path
 from contextlib import redirect_stdout
 from unittest import mock
 
 import indexer
+from config import ScanRoot
 
 
 class FakeProgress:
@@ -25,6 +27,60 @@ class FakeProgress:
 
 
 class RateTests(unittest.TestCase):
+
+    def test_index_file_deletes_legacy_absolute_chunks(self):
+        file_data = {
+            "filename": "notes.md",
+            "path": "dataset/notes.md",
+            "physical_path": "/tmp/dataset/notes.md",
+            "content": "x",
+            "file_hash": "hash",
+        }
+
+        with mock.patch.object(
+            indexer, "split_into_chunks", return_value=["chunk"]
+        ), mock.patch.object(
+            indexer.collection,
+            "get",
+            side_effect=[
+                {"ids": []},
+                {"ids": ["legacy-id"]},
+            ],
+        ), mock.patch.object(
+            indexer.ollama,
+            "embed",
+            return_value={"embeddings": [[0.1]]},
+        ), mock.patch.object(
+            indexer.collection, "upsert"
+        ), mock.patch.object(
+            indexer.collection, "delete"
+        ) as delete:
+            indexer.index_file(file_data)
+
+        delete.assert_called_once_with(ids=["legacy-id"])
+
+    def test_prune_missing_only_deletes_configured_roots(self):
+        root = Path("/tmp/dataset")
+        roots = [ScanRoot(name="dataset", path=root)]
+        existing = {
+            "ids": ["active", "deleted", "unrelated"],
+            "metadatas": [
+                {"path": "dataset/notes/a.md"},
+                {"path": "dataset/notes/b.md"},
+                {"path": "other/notes/c.md"},
+            ],
+        }
+
+        with mock.patch.object(indexer, "SCAN_ROOTS", roots), \
+                mock.patch("dataset.SCAN_ROOTS", roots), \
+                mock.patch.object(
+                    indexer.collection, "get", return_value=existing
+                ), mock.patch.object(
+                    indexer.collection, "delete"
+                ) as delete, redirect_stdout(io.StringIO()):
+            indexer.prune_missing([root / "notes" / "a.md"])
+
+        delete.assert_called_once_with(ids=["deleted"])
 
     def test_format_rate_uses_best_fit_unit(self):
         self.assertEqual(indexer.format_rate(512, 1), "512.00 B/s")

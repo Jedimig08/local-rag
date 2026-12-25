@@ -63,9 +63,9 @@ and RAG limits:
 
 ```toml
 scan_dirs = [
-    "~/Documents",
-    "~/Desktop",
-    "~/Downloads"
+    { name = "Documents", path = "~/Documents" },
+    { name = "Desktop", path = "~/Desktop" },
+    { name = "Downloads", path = "~/Downloads" }
 ]
 exclude_patterns = [
     "**/app/src/main/assets/**",
@@ -114,6 +114,12 @@ max_rows_per_table = 10000
 `~` scans the entire home directory, including config and toolchain folders;
 the filters described below remove the useless files. Narrow `scan_dirs` to
 speed up the scan.
+
+Each entry may be a plain path or a named root. Plain paths keep the folder
+name as their logical root. Named roots make the logical path stable across
+machines, for example `{ name = "dataset", path = "/content/dataset" }`
+maps `/content/dataset/notes/a.md` to `dataset/notes/a.md`. Use the same root
+name in the Surface and Colab configs so incremental indexing matches.
 
 `exclude_patterns` uses glob patterns matched against absolute paths. Patterns
 ending in `/**` also match the directory itself, so they can prune whole
@@ -263,6 +269,38 @@ Or use the environment directly (`.venv/bin/python build_database.py` /
 
 Deleting `chroma_db/` wipes the database; the next run recreates it empty.
 
+## Run indexing on Colab
+
+The repository includes `colab_index.ipynb` and its stdlib-only
+`colab_index.py` runner. Create this Drive layout:
+
+```text
+MyDrive/local-rag-colab/
+    dataset/                  # .txt and other supported files
+    local-rag-results.zip     # previous/finished index
+```
+
+Open `colab_index.ipynb` in Colab, set the four settings in the first cell,
+and press **Run all**. The runner copies the dataset to local Colab disk,
+restores the previous result when available, runs the indexer, and saves
+`local-rag-results.zip` back to Drive. It also downloads the zip when
+`DOWNLOAD_RESULTS` is true.
+
+On the Surface, unzip the result and replace `chroma_db/`. Do not replace the
+local `config.toml` with the Colab config inside the zip. Set the local
+`scan_dirs` root name to `dataset` to keep citations and incremental indexing
+consistent:
+
+```toml
+scan_dirs = [
+    { name = "dataset", path = "C:/where/the/dataset/is" }
+]
+```
+
+Set `FRESH_INDEX = True` after changing the embedding model or chunking.
+Set `WITH_CHAT_MODEL = True` only when `main.py` needs the chat model pulled
+on Colab.
+
 ## Export the dataset — `export.py`
 
 `export.py` runs the same discovery filters and copies the selected files. It
@@ -307,6 +345,9 @@ scans may include the exported copies.
 - `test_indexer.py` — rate formatting and progress postfix reporting.
 - `test_extraction.py` — format extraction, including allowlisted SQLite.
 - `test_build_database.py` — indexing entry point wiring.
+- `test_config.py` — named and plain scan-root parsing.
+- `test_colab_index.py` — Colab config, dataset-copy and zip safety, and
+  automation flags.
 - `test_main.py` — question-answering wiring and source references.
 - `test_export.py` — USB detection, destination selection, copying, resume, and
   dry-run behavior.

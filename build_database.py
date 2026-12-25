@@ -1,8 +1,10 @@
+import argparse
+import sys
 import tempfile
 from pathlib import Path
 
 from dataset import discover_files
-from indexer import index_files
+from indexer import index_files, prune_missing
 
 
 def create_index_report(files):
@@ -37,7 +39,30 @@ def confirm_indexing():
         print("Please enter 'y' or 'n'.")
 
 
-def main():
+def main(argv=None):
+
+    parser = argparse.ArgumentParser(
+        description="Index configured dataset directories."
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip the indexing confirmation prompt",
+    )
+    parser.add_argument(
+        "--prune-missing",
+        action="store_true",
+        help="Delete chunks for files removed from configured roots",
+    )
+
+    if argv is None:
+        argv = (
+            sys.argv[1:]
+            if Path(sys.argv[0]).name == "build_database.py"
+            else []
+        )
+
+    args = parser.parse_args(argv)
 
     # PHASE 1: Discover readable files
     files = discover_files()
@@ -49,16 +74,19 @@ def main():
     report_path = create_index_report(files)
     print(f"Temporary index report: {report_path}")
 
-    if not confirm_indexing():
+    if not args.yes and not confirm_indexing():
         remove_index_report(report_path)
         print("Indexing cancelled.")
         return
 
     # PHASE 2: Send files to the indexer
     try:
-        index_files(files)
+        failed = index_files(files)
     finally:
         remove_index_report(report_path)
+
+    if args.prune_missing and failed == 0:
+        prune_missing(files)
 
 
 if __name__ == "__main__":

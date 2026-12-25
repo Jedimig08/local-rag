@@ -5,7 +5,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from tqdm import tqdm
-from config import EXCLUDE_PATTERNS, PROJECT_DIR, SCAN_DIRS
+from config import EXCLUDE_PATTERNS, PROJECT_DIR, SCAN_DIRS, SCAN_ROOTS
 from extraction import ExtractionError, extract_file
 
 
@@ -495,9 +495,12 @@ def load_file(filepath):
     try:
         result = extract_file(filepath)
 
+        physical_path = os.path.abspath(filepath)
+
         return {
             "filename": os.path.basename(filepath),
-            "path": os.path.abspath(filepath),
+            "path": logical_path(physical_path),
+            "physical_path": physical_path,
             "content": result.text,
             "file_hash": result.file_hash,
             "extractor": result.extractor,
@@ -506,6 +509,25 @@ def load_file(filepath):
 
     except ExtractionError:
         return None
+
+
+def logical_path(filepath):
+    absolute = Path(filepath).resolve()
+    matches = []
+
+    for root in SCAN_ROOTS:
+        root_path = root.path.resolve()
+
+        if absolute == root_path or root_path in absolute.parents:
+            matches.append((len(root_path.parts), root, root_path))
+
+    if not matches:
+        return absolute.as_posix()
+
+    _, root, root_path = max(matches, key=lambda item: item[0])
+    relative = absolute.relative_to(root_path)
+    return (Path(root.name) / relative).as_posix()
+
 
 def format_size(size_bytes):
 

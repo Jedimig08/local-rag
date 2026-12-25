@@ -1,6 +1,6 @@
 # Colab indexing plan (v2: notebook + Python code)
 
-Status: **plan only — not implemented yet.**
+Status: **implemented locally — Colab smoke test pending.**
 Updated 2026-12-25.
 
 ## Goal

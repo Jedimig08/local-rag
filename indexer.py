@@ -1,8 +1,9 @@
 from tqdm import tqdm
-from dataset import load_file, format_size
+from dataset import load_file, format_size, logical_path
 import hashlib
 import os
 import time
+from pathlib import Path
 import ollama   
 from database import collection
 from config import (
@@ -10,6 +11,7 @@ from config import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
     EMBEDDING_MODEL,
+    SCAN_ROOTS,
 )
 
 
@@ -95,6 +97,16 @@ def index_file(file_data, progress=None):
 
     old_ids = existing["ids"]
 
+    legacy_ids = []
+    physical_path = file_data.get("physical_path")
+
+    if physical_path and physical_path != filepath:
+        legacy = collection.get(
+            where={"path": physical_path},
+            include=["metadatas"]
+        )
+        legacy_ids = legacy["ids"]
+
     # Generate IDs for the new chunks
     expected_ids = [
         make_chunk_id(
@@ -117,6 +129,9 @@ def index_file(file_data, progress=None):
 
         if obsolete_ids:
             collection.delete(ids=obsolete_ids)
+
+        if legacy_ids:
+            collection.delete(ids=legacy_ids)
 
         if progress is not None:
             progress.update(len(chunks))
@@ -189,6 +204,9 @@ def index_file(file_data, progress=None):
 
     if obsolete_ids:
         collection.delete(ids=obsolete_ids)
+
+    if legacy_ids:
+        collection.delete(ids=legacy_ids)
 
     return "indexed", len(chunks)
 
@@ -295,4 +313,51 @@ def index_files(files):
     )
 
     print("=======================================\n")
+
+    return failed
+
+
+def prune_missing(files):
+    active_paths = {
+        logical_path(filepath)
+        for filepath in files
+    }
+    existing = collection.get(include=["metadatas"])
+    obsolete_ids = []
+
+    for item_id, metadata in zip(
+        existing["ids"],
+        existing["metadatas"],
+    ):
+        path = metadata.get("path")
+
+        if path in active_paths:
+            continue
+
+        logical = any(
+            path
+            and (
+                path == root.name
+                or path.startswith(root.name + "/")
+            )
+            for root in SCAN_ROOTS
+        )
+        absolute = False
+
+        if path and os.path.isabs(path):
+            candidate = Path(path).resolve()
+            absolute = any(
+                candidate == root.path.resolve()
+                or root.path.resolve() in candidate.parents
+                for root in SCAN_ROOTS
+            )
+
+        if logical or absolute:
+            obsolete_ids.append(item_id)
+
+    if obsolete_ids:
+        collection.delete(ids=obsolete_ids)
+
+    print(f"Pruned missing chunks: {len(obsolete_ids)}")
+    return len(obsolete_ids)
 

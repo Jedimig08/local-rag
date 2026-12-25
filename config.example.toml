@@ -1,7 +1,7 @@
 scan_dirs = [
-    "~/Documents",
-    "~/Desktop",
-    "~/Downloads"
+    { name = "Documents", path = "~/Documents" },
+    { name = "Desktop", path = "~/Desktop" },
+    { name = "Downloads", path = "~/Downloads" }
 ]
 exclude_patterns = [
     "**/app/src/main/assets/**",

@@ -1,4 +1,5 @@
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -20,12 +21,32 @@ def resolve_project_path(path):
     return resolved
 
 
+@dataclass(frozen=True)
+class ScanRoot:
+    name: str
+    path: Path
+
+
+def parse_scan_roots(entries):
+    roots = []
+
+    for entry in entries:
+        if isinstance(entry, str):
+            path = Path(entry).expanduser()
+            name = path.name
+        else:
+            path = Path(entry["path"]).expanduser()
+            name = entry["name"]
+
+        roots.append(ScanRoot(name=name, path=path))
+
+    return roots
+
+
 CONFIG = load_config()
 
-SCAN_DIRS = [
-    Path(folder).expanduser()
-    for folder in CONFIG["scan_dirs"]
-]
+SCAN_ROOTS = parse_scan_roots(CONFIG["scan_dirs"])
+SCAN_DIRS = [root.path for root in SCAN_ROOTS]
 EXCLUDE_PATTERNS = CONFIG.get("exclude_patterns", [])
 
 EMBEDDING_MODEL = CONFIG["models"]["embedding"]

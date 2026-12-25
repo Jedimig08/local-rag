@@ -10,6 +10,63 @@ import build_database
 
 class MainTests(unittest.TestCase):
 
+    def test_yes_skips_confirmation(self):
+        files = ["/tmp/notes.md"]
+
+        with mock.patch.object(
+            build_database, "discover_files", return_value=files
+        ), mock.patch.object(
+            build_database, "confirm_indexing"
+        ) as confirm, mock.patch.object(
+            build_database, "create_index_report",
+            return_value=Path("/tmp/simple-rag-index-test.txt"),
+        ), mock.patch.object(
+            build_database, "index_files", return_value=0
+        ), mock.patch.object(
+            build_database, "remove_index_report"
+        ), redirect_stdout(io.StringIO()):
+            build_database.main(["--yes"])
+
+        confirm.assert_not_called()
+
+    def test_prune_runs_only_after_failure_free_index(self):
+        files = ["/tmp/notes.md"]
+
+        with mock.patch.object(
+            build_database, "discover_files", return_value=files
+        ), mock.patch.object(
+            build_database, "create_index_report",
+            return_value=Path("/tmp/simple-rag-index-test.txt"),
+        ), mock.patch.object(
+            build_database, "index_files", return_value=0
+        ), mock.patch.object(
+            build_database, "prune_missing"
+        ) as prune, mock.patch.object(
+            build_database, "remove_index_report"
+        ), redirect_stdout(io.StringIO()):
+            build_database.main(["--yes", "--prune-missing"])
+
+        prune.assert_called_once_with(files)
+
+    def test_prune_does_not_run_after_failed_index(self):
+        files = ["/tmp/notes.md"]
+
+        with mock.patch.object(
+            build_database, "discover_files", return_value=files
+        ), mock.patch.object(
+            build_database, "create_index_report",
+            return_value=Path("/tmp/simple-rag-index-test.txt"),
+        ), mock.patch.object(
+            build_database, "index_files", return_value=1
+        ), mock.patch.object(
+            build_database, "prune_missing"
+        ) as prune, mock.patch.object(
+            build_database, "remove_index_report"
+        ), redirect_stdout(io.StringIO()):
+            build_database.main(["--yes", "--prune-missing"])
+
+        prune.assert_not_called()
+
     def test_indexes_discovered_files(self):
         files = ["/tmp/notes.md"]
         report_path = Path("/tmp/simple-rag-index-test.txt")
