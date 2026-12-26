@@ -54,14 +54,12 @@ matches it, instead of showing the model raw chunks for everything.
 
 ## Constraints
 
-- Machine: Surface Pro 7, Intel i5-1035G4 (4 cores), 8 GB RAM, CPU-only.
-  (Cost estimates made earlier for a much stronger ASUS/RTX 5070 machine do
-  not apply here; that is not the machine this runs on.)
-- Corpus: roughly 34–44 MB of personal text files.
+- Target machine: 8 GB RAM, 4-core CPU-only laptop.
+  (Cost estimates for stronger GPU machines do not apply here.)
+- Corpus: tens of MB of personal text files.
 - Chunking: 1,200 characters, 150 overlap (`indexer.py`), so each step
-  advances 1,050 characters. 44 MB therefore yields roughly
-  41,900–44,000 chunks. The similarity between "44 MB" and "~44k chunks" is
-  a coincidence caused by one chunk step being roughly 1 KB. Actual Chroma
+  advances 1,050 characters, so a corpus of tens of MB yields tens of
+  thousands of chunks (one chunk step is roughly 1 KB). Actual Chroma
   chunk count still to confirm.
 - Embedding the corpus took about 1 hour (roughly 12 KB/s; the ~20 KB/s
   observed during processing is the same ballpark and most likely reflects
@@ -69,7 +67,7 @@ matches it, instead of showing the model raw chunks for everything.
 - **Both indexing cost and query cost matter.** Heavy precomputation is not
   free; an earlier "precompute everything overnight" version of this plan
   was scrapped for exactly that reason. The design must balance indexing
-  time on the Surface against cheap queries.
+  time on the target laptop against cheap queries.
 - Query target: rule-based routing plus **one** LLM answer call with a
   capped context (~2–4k tokens), because CPU prefill/generation dominates
   latency. Local chat models here should be planned around a small class
@@ -130,7 +128,7 @@ You should not need to re-embed the existing corpus just to introduce corpus sta
 
 The new cluster-building process can retrieve the existing embeddings from ChromaDB and work with them.
 
-That potentially saves another hour of embedding time on your Surface.
+That potentially saves another hour of embedding time on the target laptop.
 
 This is layer 1 of the design below. Everything else is new. Proposed new
 modules, following the existing flat layout: `stats.py` (layer 2),
@@ -183,7 +181,7 @@ What I recommend:
 | ODT | odfpy |
 | RTF | Add an RTF text extractor |
 | SQLite | Separate, explicitly configured database extraction |
-Do not necessarily support all these formats immediately. First determine which ones account for a meaningful proportion of your 34–44 MB corpus.
+Do not necessarily support all these formats immediately. First determine which ones account for a meaningful proportion of the corpus.
 
 I would also reconsider MIN_FILE_BYTES = 256. A short personal note can be useful despite being smaller than 256 bytes.
 
@@ -398,7 +396,7 @@ cards, at the price of indexing time and possible summary hallucination.
 Add only if a measured benchmark (time one representative summary call,
 extrapolate to 48/64 clusters) fits the chosen indexing budget. Earlier
 estimates of 20–60 minutes were based on the wrong machine and do not apply
-to the Surface.
+to the local machine.
 
 ### Router
 
@@ -581,7 +579,7 @@ the protective `.gitignore` already blocks `data/`, `*.sqlite` and
 ## Measured numbers
 
 - spaCy `en_core_web_sm`, full pipeline (`tok2vec, tagger, parser,
-  attribute_ruler, lemmatizer, ner`), on the Surface, 2026-12-22:
+  attribute_ruler, lemmatizer, ner`), on the target laptop, 2026-12-22:
   median **82.3 chunks/s, 96.4 KB/s, 12.15 ms/chunk** (15,538 tokens/s) over
   1,000 × 1,200-char chunks. Extrapolates to roughly **8–9 minutes** for
   ~42–44k chunks before storage/filtering overhead; allowing overhead,
@@ -595,7 +593,7 @@ the protective `.gitignore` already blocks `data/`, `*.sqlite` and
   entities vs junk, entities per chunk, type mix, especially
   Portuguese/mixed-language text and code/filenames.
 - Embedding: ~1 hour for the corpus (measured). Everything else above is
-  estimate until benchmarked on the Surface.
+  estimate until benchmarked on the target laptop.
 
 ## Options researched
 
@@ -611,7 +609,7 @@ global questions by map-reducing over the reports. MIT-licensed but largely
 in maintenance mode; local models only via OpenAI-compatible/LiteLLM
 endpoint configuration, no supported local tutorial. Indexing is per-chunk
 LLM extraction over ~42k chunks, and global queries can take many LLM calls
-each. Too expensive to index **and** to query on the Surface. (Hierarchical
+each. Too expensive to index **and** to query on the target laptop. (Hierarchical
 summaries are much cheaper to index than GraphRAG precisely because they
 skip per-chunk extraction, entity merging, graph construction, community
 detection and community reports.)
@@ -632,7 +630,7 @@ support, MIT, actively developed. Cautions: default stores are
 in-memory/not production-oriented, and its server binds `0.0.0.0` with auth
 off by default (bind localhost if ever used). Query cost is higher than
 plain/summary RAG (keyword-extraction call + answer call with large
-context). Full-corpus extraction on the Surface is not viable; see pilot
+context). Full-corpus extraction on the target laptop is not viable; see pilot
 notes below.
 
 ### MiniRAG — deferred, pilot only in principle
@@ -740,14 +738,14 @@ model, and run a sample — and the speed part is already measured.
 - Actual Chroma chunk count.
 - Corpus language mix (English / Portuguese / code proportions) — decides
   spaCy model and expected entity quality.
-- Current chat model and its measured generation speed on the Surface.
+- Current chat model and its measured generation speed on the target laptop.
 - Are summaries allowed to be stale between incremental update runs?
 - Import `uv.lock` from Simple-RAG, or regenerate it here?
 - Which module naming set: `stats.py`/`clusters.py`/`summaries.py`, or the
   review's `statistics.py`/`cluster_builder.py`/`cluster_cards.py`/
   `retrieval.py`/`answer.py`? (`extractors.py` is settled: the synced code
   uses `extraction.py`.)
-- Corpus format proportions: how much of the 34–44 MB is PDF/DOCX/ODT/RTF/
+- Corpus format proportions: how much of the corpus is PDF/DOCX/ODT/RTF/
   SQLite vs plain text? (Extractors now exist — fix A — so this now only
   affects expected index size/quality, not urgency.)
 - Directory filters: move global `docs`/`examples`/`vendor` exclusions to

@@ -1,12 +1,25 @@
 # local-rag
 
-local-rag selects personal text files from configured directories, generates
-embeddings with a local Ollama model, and stores them in a ChromaDB collection.
-`export.py` uses the same selection logic to copy the dataset to a USB drive or
-a local directory without touching the database.
+A local-first retrieval-augmented generation (RAG) system for asking
+questions over a personal document collection without sending the corpus to a
+cloud LLM. It discovers and filters files, extracts text from common document
+formats, generates embeddings with a local Ollama model, stores them in
+ChromaDB, and answers with source citations.
 
-On top of that base, local-rag is adding global-question support — see
-[Status and design](#status-and-design) and [PLAN.md](PLAN.md).
+The project is designed for modest hardware — an 8 GB, CPU-only laptop — so
+indexing cost, query latency, and incremental updates are treated as design
+constraints rather than afterthoughts. Optional Google Colab indexing is
+included for development runs that would otherwise tie up the local machine.
+
+```text
+files -> discovery/filtering -> extraction -> chunking -> Ollama embeddings
+      -> ChromaDB -> cited retrieval -> local chat model
+```
+
+Plain vector RAG answers specific questions well but not global questions about
+the whole corpus. The next layer — corpus statistics, cluster cards, and
+query routing — is designed in [PLAN.md](PLAN.md); see
+[Status and design](#status-and-design).
 
 ## Features
 
@@ -26,8 +39,10 @@ On top of that base, local-rag is adding global-question support — see
   explicitly configured, allowlisted SQLite extraction disabled by default.
 - Retrieval keeps source metadata and the chat model cites claims as `[S1]`,
   `[S2]`, etc.
-- Stdlib unit tests for filters, extraction, indexing, main wiring, and export
-  destinations.
+- Optional Colab indexing with Drive restore/save, prune safety limits, and
+  atomic result replacement.
+- Stdlib unit tests for filters, extraction, indexing, Colab automation, main
+  wiring, and export destinations.
 
 ## Set up a new computer
 
@@ -119,7 +134,7 @@ Each entry may be a plain path or a named root. Plain paths keep the folder
 name as their logical root. Named roots make the logical path stable across
 machines, for example `{ name = "dataset", path = "/content/dataset" }`
 maps `/content/dataset/notes/a.md` to `dataset/notes/a.md`. Use the same root
-name in the Surface and Colab configs so incremental indexing matches.
+name in the local and Colab configs so incremental indexing matches.
 
 `exclude_patterns` uses glob patterns matched against absolute paths. Patterns
 ending in `/**` also match the directory itself, so they can prune whole
@@ -290,9 +305,13 @@ On your local machine, replace `chroma_db/` from the downloaded zip without
 overwriting your local `config.toml`:
 
 ```bash
-cd /home/mnadais/Work/local-rag
-rm -rf chroma_db
-unzip -o ~/Downloads/local-rag-results.zip "chroma_db/*" -d .
+cd /path/to/local-rag
+mkdir -p .restore-tmp
+unzip -o ~/Downloads/local-rag-results.zip "chroma_db/*" -d .restore-tmp
+test -d .restore-tmp/chroma_db
+mv chroma_db chroma_db.backup  # if an existing index is present
+mv .restore-tmp/chroma_db ./chroma_db
+rmdir .restore-tmp
 ```
 
 Then query the index with `uv run python main.py`. You only need to set the
@@ -326,7 +345,7 @@ When more than one drive is mounted, choose one explicitly; `--usb` with no
 value still auto-detects:
 
 ```bash
-.venv/bin/python export.py --usb /run/media/mnadais/USB
+.venv/bin/python export.py --usb /run/media/$USER/USB
 ```
 
 To a local directory (created if it does not exist):
@@ -382,11 +401,12 @@ personal scan paths, so never commit it; commit `config.example.toml` instead.
 
 ## Status and design
 
-This repository started as an import of
-[Simple-RAG](https://github.com/Jedimig08/Simple-RAG) and is kept in sync with
-its changes. The code above is layer 1 (plain vector RAG for specific
-questions). The plan in [PLAN.md](PLAN.md) adds global-question support on
-top of it, designed for a Surface Pro 7 (i5-1035G4, 8 GB RAM): corpus
+This repository is the experimental successor to
+[Simple-RAG](https://github.com/Jedimig08/Simple-RAG), the simpler stable tool.
+Shared fixes are carried across deliberately; new layers are developed here.
+The code above is layer 1 (plain vector RAG for specific questions). The plan
+in [PLAN.md](PLAN.md) adds global-question support on top of it, designed for
+an 8 GB, CPU-only laptop: corpus
 statistics/metadata for exact inventory answers, extractive cluster cards
 reusing existing embeddings (no LLM at index time) for global themes, an
 optional spaCy entity layer for relationship tracing, limited LLM cluster

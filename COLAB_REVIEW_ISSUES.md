@@ -1,5 +1,9 @@
 # Colab indexing review issues
 
+> Status update (2026-12-26): most issues below were addressed in commit
+> `3836e3f` and a real Colab smoke test completed. They are kept as a record
+> of the review and the safety checks that motivated the hardening.
+
 Review of commit `d6f1343` ("Implement Colab indexing workflow"),
 2026-12-26. These are open risks to check/fix, worst first. The workflow
 itself (small notebook, `colab_index.py`, named scan roots, logical paths,
