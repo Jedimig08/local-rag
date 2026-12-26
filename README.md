@@ -286,14 +286,23 @@ restores the previous result when available, runs the indexer, and saves
 `local-rag-results.zip` back to Drive. It also downloads the zip when
 `DOWNLOAD_RESULTS` is true.
 
-On the Surface, unzip the result and replace `chroma_db/`. Do not replace the
-local `config.toml` with the Colab config inside the zip. Set the local
-`scan_dirs` root name to `dataset` to keep citations and incremental indexing
-consistent:
+On your local machine, replace `chroma_db/` from the downloaded zip without
+overwriting your local `config.toml`:
+
+```bash
+cd /home/mnadais/Work/local-rag
+rm -rf chroma_db
+unzip -o ~/Downloads/local-rag-results.zip "chroma_db/*" -d .
+```
+
+Then query the index with `uv run python main.py`. You only need to set the
+local `scan_dirs` root name to `dataset` in `config.toml` if you also run
+`build_database.py` locally against the same files (so incremental indexing
+and citations match):
 
 ```toml
 scan_dirs = [
-    { name = "dataset", path = "C:/where/the/dataset/is" }
+    { name = "dataset", path = "/path/to/your/dataset" }
 ]
 ```
 
