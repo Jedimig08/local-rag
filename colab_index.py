@@ -161,7 +161,28 @@ def install_dependencies():
 
 def install_ollama():
     subprocess.run(
-        ["bash", "-c", "curl -fsSL https://ollama.com/install.sh | sh"],
+        [
+            "curl",
+            "-fsSL",
+            "https://ollama.com/download/ollama-linux-amd64.tar.zst",
+            "-o",
+            "/tmp/ollama.tar.zst",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "zstd",
+            "-d",
+            "-f",
+            "/tmp/ollama.tar.zst",
+            "-o",
+            "/tmp/ollama.tar",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["tar", "-C", "/usr/local", "-xf", "/tmp/ollama.tar"],
         check=True,
     )
 

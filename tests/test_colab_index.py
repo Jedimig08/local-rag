@@ -92,6 +92,49 @@ class ConfigTests(unittest.TestCase):
 
 class AutomationTests(unittest.TestCase):
 
+    def test_install_ollama_uses_direct_binary(self):
+        with mock.patch.object(
+            colab_index.subprocess, "run"
+        ) as run:
+            colab_index.install_ollama()
+
+        self.assertEqual(
+            run.call_args_list,
+            [
+                mock.call(
+                    [
+                        "curl",
+                        "-fsSL",
+                        "https://ollama.com/download/ollama-linux-amd64.tar.zst",
+                        "-o",
+                        "/tmp/ollama.tar.zst",
+                    ],
+                    check=True,
+                ),
+                mock.call(
+                    [
+                        "zstd",
+                        "-d",
+                        "-f",
+                        "/tmp/ollama.tar.zst",
+                        "-o",
+                        "/tmp/ollama.tar",
+                    ],
+                    check=True,
+                ),
+                mock.call(
+                    [
+                        "tar",
+                        "-C",
+                        "/usr/local",
+                        "-xf",
+                        "/tmp/ollama.tar",
+                    ],
+                    check=True,
+                ),
+            ],
+        )
+
     def test_fresh_index_and_chat_model_flags(self):
         process = mock.Mock()
         drive_dir = Path("/tmp/local-rag-colab")
