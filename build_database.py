@@ -54,6 +54,11 @@ def main(argv=None):
         action="store_true",
         help="Delete chunks for files removed from configured roots",
     )
+    parser.add_argument(
+        "--force-prune",
+        action="store_true",
+        help="Bypass prune safety limits when deleting missing chunks",
+    )
 
     if argv is None:
         argv = (
@@ -69,7 +74,7 @@ def main(argv=None):
 
     if not files:
         print("No readable files found.")
-        return
+        return 1
 
     report_path = create_index_report(files)
     print(f"Temporary index report: {report_path}")
@@ -77,7 +82,7 @@ def main(argv=None):
     if not args.yes and not confirm_indexing():
         remove_index_report(report_path)
         print("Indexing cancelled.")
-        return
+        return 0
 
     # PHASE 2: Send files to the indexer
     try:
@@ -86,9 +91,14 @@ def main(argv=None):
         remove_index_report(report_path)
 
     if args.prune_missing and failed == 0:
-        prune_missing(files)
+        if args.force_prune:
+            prune_missing(files, force=True)
+        else:
+            prune_missing(files)
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
     

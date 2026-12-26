@@ -85,10 +85,6 @@ def index_file(file_data, progress=None):
     # Split the file
     chunks = split_into_chunks(content)
 
-    if not chunks:
-
-        return "empty", 0
-
     # Retrieve previously indexed chunks for this file
     existing = collection.get(
         where={"path": filepath},
@@ -106,6 +102,14 @@ def index_file(file_data, progress=None):
             include=["metadatas"]
         )
         legacy_ids = legacy["ids"]
+
+    if not chunks:
+        if old_ids:
+            collection.delete(ids=old_ids)
+        if legacy_ids:
+            collection.delete(ids=legacy_ids)
+
+        return "empty", 0
 
     # Generate IDs for the new chunks
     expected_ids = [
@@ -317,43 +321,74 @@ def index_files(files):
     return failed
 
 
-def prune_missing(files):
+def _belongs_to_root(path, root):
+    if not path:
+        return False
+
+    if path == root.name or path.startswith(root.name + "/"):
+        return True
+
+    if os.path.isabs(path):
+        candidate = Path(path).resolve()
+        root_path = root.path.resolve()
+        return candidate == root_path or root_path in candidate.parents
+
+    return False
+
+
+def prune_missing(files, max_prune_fraction=0.5, force=False):
     active_paths = {
         logical_path(filepath)
         for filepath in files
     }
     existing = collection.get(include=["metadatas"])
-    obsolete_ids = []
+    existing_ids = existing["ids"]
+    existing_metadatas = existing["metadatas"]
 
-    for item_id, metadata in zip(
-        existing["ids"],
-        existing["metadatas"],
-    ):
+    if not existing_ids:
+        print("Pruned missing chunks: 0")
+        return 0
+
+    obsolete_ids = []
+    roots_with_existing_chunks = set()
+
+    for item_id, metadata in zip(existing_ids, existing_metadatas):
         path = metadata.get("path")
+
+        for root in SCAN_ROOTS:
+            if _belongs_to_root(path, root):
+                roots_with_existing_chunks.add(root.name)
+                break
 
         if path in active_paths:
             continue
 
-        logical = any(
-            path
-            and (
-                path == root.name
-                or path.startswith(root.name + "/")
-            )
-            for root in SCAN_ROOTS
-        )
-        absolute = False
-
-        if path and os.path.isabs(path):
-            candidate = Path(path).resolve()
-            absolute = any(
-                candidate == root.path.resolve()
-                or root.path.resolve() in candidate.parents
-                for root in SCAN_ROOTS
-            )
-
-        if logical or absolute:
+        if any(_belongs_to_root(path, root) for root in SCAN_ROOTS):
             obsolete_ids.append(item_id)
+
+    if not force:
+        roots_with_active_files = {
+            root.name
+            for root in SCAN_ROOTS
+            if any(
+                active == root.name or active.startswith(root.name + "/")
+                for active in active_paths
+            )
+        }
+        empty_roots = sorted(roots_with_existing_chunks - roots_with_active_files)
+        if empty_roots:
+            raise RuntimeError(
+                "Refusing to prune because configured scan root(s) with "
+                f"existing chunks contributed zero active files: {empty_roots}. "
+                "Re-run with --force-prune if this deletion is intentional."
+            )
+
+        if obsolete_ids and (len(obsolete_ids) / len(existing_ids)) > max_prune_fraction:
+            raise RuntimeError(
+                f"Refusing to prune {len(obsolete_ids)} of {len(existing_ids)} "
+                f"chunks (exceeds {max_prune_fraction:.0%} safety limit). "
+                "Re-run with --force-prune if this deletion is intentional."
+            )
 
     if obsolete_ids:
         collection.delete(ids=obsolete_ids)

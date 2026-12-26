@@ -29,6 +29,7 @@ class ScanRoot:
 
 def parse_scan_roots(entries):
     roots = []
+    seen_names = set()
 
     for entry in entries:
         if isinstance(entry, str):
@@ -38,6 +39,19 @@ def parse_scan_roots(entries):
             path = Path(entry["path"]).expanduser()
             name = entry["name"]
 
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or "/" in name
+            or "\\" in name
+            or name in {".", ".."}
+        ):
+            raise ValueError(f"Invalid scan root name: {name!r}")
+
+        if name in seen_names:
+            raise ValueError(f"Duplicate scan root name: {name!r}")
+
+        seen_names.add(name)
         roots.append(ScanRoot(name=name, path=path))
 
     return roots

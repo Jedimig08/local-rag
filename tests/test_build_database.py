@@ -183,11 +183,31 @@ class MainTests(unittest.TestCase):
                 mock.patch.object(build_database, "create_index_report") as create, \
                 mock.patch.object(build_database, "index_files") as index_files, \
                 redirect_stdout(io.StringIO()):
-            build_database.main()
+            exit_code = build_database.main()
 
+        self.assertEqual(exit_code, 1)
         confirm.assert_not_called()
         create.assert_not_called()
         index_files.assert_not_called()
+
+    def test_force_prune_flag_passes_force_true(self):
+        files = ["/tmp/notes.md"]
+
+        with mock.patch.object(
+            build_database, "discover_files", return_value=files
+        ), mock.patch.object(
+            build_database, "create_index_report",
+            return_value=Path("/tmp/simple-rag-index-test.txt"),
+        ), mock.patch.object(
+            build_database, "index_files", return_value=0
+        ), mock.patch.object(
+            build_database, "prune_missing"
+        ) as prune, mock.patch.object(
+            build_database, "remove_index_report"
+        ), redirect_stdout(io.StringIO()):
+            build_database.main(["--yes", "--prune-missing", "--force-prune"])
+
+        prune.assert_called_once_with(files, force=True)
 
 
 if __name__ == "__main__":

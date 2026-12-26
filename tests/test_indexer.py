@@ -82,6 +82,101 @@ class RateTests(unittest.TestCase):
 
         delete.assert_called_once_with(ids=["deleted"])
 
+    def test_index_file_deletes_old_chunks_when_file_becomes_empty(self):
+        file_data = {
+            "filename": "notes.md",
+            "path": "dataset/notes.md",
+            "physical_path": "/tmp/dataset/notes.md",
+            "content": "   ",
+            "file_hash": "hash",
+        }
+
+        with mock.patch.object(
+            indexer, "split_into_chunks", return_value=[]
+        ), mock.patch.object(
+            indexer.collection,
+            "get",
+            side_effect=[
+                {"ids": ["old-id"]},
+                {"ids": ["legacy-id"]},
+            ],
+        ), mock.patch.object(
+            indexer.collection, "delete"
+        ) as delete:
+            status, count = indexer.index_file(file_data)
+
+        self.assertEqual((status, count), ("empty", 0))
+        self.assertEqual(
+            delete.call_args_list,
+            [
+                mock.call(ids=["old-id"]),
+                mock.call(ids=["legacy-id"]),
+            ],
+        )
+
+    def test_prune_missing_refuses_to_exceed_safety_limit(self):
+        root = Path("/tmp/dataset")
+        roots = [ScanRoot(name="dataset", path=root)]
+        existing = {
+            "ids": ["keep", "del-1", "del-2", "del-3"],
+            "metadatas": [
+                {"path": "dataset/a.md"},
+                {"path": "dataset/b.md"},
+                {"path": "dataset/c.md"},
+                {"path": "dataset/d.md"},
+            ],
+        }
+
+        with mock.patch.object(indexer, "SCAN_ROOTS", roots), \
+                mock.patch("dataset.SCAN_ROOTS", roots), \
+                mock.patch.object(
+                    indexer.collection, "get", return_value=existing
+                ), mock.patch.object(
+                    indexer.collection, "delete"
+                ) as delete:
+            with self.assertRaisesRegex(RuntimeError, "safety limit"):
+                indexer.prune_missing([root / "a.md"])
+
+            delete.assert_not_called()
+
+            pruned = indexer.prune_missing([root / "a.md"], force=True)
+
+        self.assertEqual(pruned, 3)
+        delete.assert_called_once_with(ids=["del-1", "del-2", "del-3"])
+
+    def test_prune_missing_refuses_when_root_with_chunks_has_zero_files(self):
+        root_a = Path("/tmp/a")
+        root_b = Path("/tmp/b")
+        roots = [
+            ScanRoot(name="a", path=root_a),
+            ScanRoot(name="b", path=root_b),
+        ]
+        existing = {
+            "ids": ["a1", "a2", "a3", "b1"],
+            "metadatas": [
+                {"path": "a/1.md"},
+                {"path": "a/2.md"},
+                {"path": "a/3.md"},
+                {"path": "b/1.md"},
+            ],
+        }
+
+        with mock.patch.object(indexer, "SCAN_ROOTS", roots), \
+                mock.patch("dataset.SCAN_ROOTS", roots), \
+                mock.patch.object(
+                    indexer.collection, "get", return_value=existing
+                ), mock.patch.object(
+                    indexer.collection, "delete"
+                ) as delete:
+            with self.assertRaisesRegex(RuntimeError, "zero active files"):
+                indexer.prune_missing([
+                    root_a / "1.md",
+                    root_a / "2.md",
+                    root_a / "3.md",
+                ])
+
+        delete.assert_not_called()
+
     def test_format_rate_uses_best_fit_unit(self):
         self.assertEqual(indexer.format_rate(512, 1), "512.00 B/s")
         self.assertEqual(indexer.format_rate(2 * 1024, 1), "2.00 KB/s")

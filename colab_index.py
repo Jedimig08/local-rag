@@ -1,11 +1,14 @@
 """Run local-rag indexing on Google Colab using only the standard library."""
 
 import json
+import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -14,9 +17,18 @@ from pathlib import Path, PurePosixPath
 PROJECT_DIR = Path(__file__).resolve().parent
 LOCAL_DATASET = Path("/content/dataset")
 LOCAL_DB = PROJECT_DIR / "chroma_db"
+EXAMPLE_CONFIG = PROJECT_DIR / "config.example.toml"
 COLAB_CONFIG = PROJECT_DIR / "config.toml"
 LOCAL_RESULTS = PROJECT_DIR / "local-rag-results.zip"
-CHAT_MODEL = "hf.co/bartowski/Llama-3.2-1B-Instruct-GGUF:latest"
+
+
+def get_chat_model(example_config_path=EXAMPLE_CONFIG):
+    with open(example_config_path, "rb") as file:
+        data = tomllib.load(file)
+    return data["models"]["chat"]
+
+
+CHAT_MODEL = get_chat_model()
 
 
 def describe_dataset(dataset_dir):
@@ -107,34 +119,58 @@ def restore_previous_index(zip_path, database_path):
     return True
 
 
-def render_config():
-    return (
-        "scan_dirs = [\n"
-        "    { name = \"dataset\", path = \"/content/dataset\" }\n"
-        "]\n"
-        "exclude_patterns = []\n\n"
-        "[models]\n"
-        "embedding = \"all-minilm\"\n"
-        f"chat = {json.dumps(CHAT_MODEL)}\n\n"
-        "[database]\n"
-        "collection = \"computer_files_minilm\"\n"
-        "path = \"./chroma_db\"\n\n"
-        "[indexing]\n"
-        "chunk_size = 1200\n"
-        "chunk_overlap = 150\n"
-        "batch_size = 128\n\n"
-        "[rag]\n"
-        "top_k = 5\n"
-        "context_token_budget = 3000\n"
-        "max_answer_tokens = 512\n\n"
-        "[extraction]\n"
-        "enabled_formats = [\n"
-        "    \"text\", \"html\", \"xml\", \"pdf\", \"docx\", \"odt\", \"rtf\"\n"
-        "]\n\n"
-        "[extraction.sqlite]\n"
-        "enabled = false\n"
-        "max_rows_per_table = 10000\n"
-    )
+def _format_toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        if value and all(isinstance(item, dict) for item in value):
+            items = []
+            for item in value:
+                pairs = ", ".join(
+                    f"{k} = {_format_toml_value(v)}"
+                    for k, v in item.items()
+                )
+                items.append(f"    {{ {pairs} }}")
+            return "[\n" + ",\n".join(items) + "\n]"
+        return "[" + ", ".join(_format_toml_value(item) for item in value) + "]"
+    raise TypeError(f"Unsupported TOML value type: {type(value).__name__}")
+
+
+def _render_toml_table(table, prefix=None):
+    lines = []
+    subtables = []
+
+    for key, value in table.items():
+        if isinstance(value, dict):
+            subtables.append((key, value))
+        else:
+            lines.append(f"{key} = {_format_toml_value(value)}")
+
+    for key, value in subtables:
+        section = f"{prefix}.{key}" if prefix else key
+        if lines:
+            lines.append("")
+        lines.append(f"[{section}]")
+        lines.extend(_render_toml_table(value, prefix=section))
+
+    return lines
+
+
+def render_config(example_config_path=EXAMPLE_CONFIG):
+    with open(example_config_path, "rb") as file:
+        data = tomllib.load(file)
+
+    data["scan_dirs"] = [
+        {"name": "dataset", "path": "/content/dataset"},
+    ]
+    data["exclude_patterns"] = []
+    data.setdefault("indexing", {})["batch_size"] = 128
+
+    return "\n".join(_render_toml_table(data)) + "\n"
 
 
 def write_config(path=COLAB_CONFIG):
@@ -152,6 +188,12 @@ def remove_database(database_path=LOCAL_DB):
 
 
 def install_dependencies():
+    if shutil.which("uv") is None:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "uv"],
+            check=True,
+        )
+
     subprocess.run(
         ["uv", "sync", "--python", "3.11"],
         cwd=PROJECT_DIR,
@@ -160,6 +202,10 @@ def install_dependencies():
 
 
 def install_ollama():
+    if shutil.which("zstd") is None:
+        subprocess.run(["apt-get", "update", "-qq"], check=True)
+        subprocess.run(["apt-get", "install", "-y", "-qq", "zstd"], check=True)
+
     subprocess.run(
         [
             "curl",
@@ -227,9 +273,14 @@ def run_indexer():
     )
 
 
-def create_results_zip(zip_path, database_path=LOCAL_DB):
+def create_results_zip(
+    zip_path,
+    database_path=LOCAL_DB,
+    config_path=COLAB_CONFIG,
+):
     zip_path = Path(zip_path)
     database_path = Path(database_path)
+    config_path = Path(config_path)
 
     if not database_path.is_dir():
         raise RuntimeError(f"Index database not found: {database_path}")
@@ -240,15 +291,31 @@ def create_results_zip(zip_path, database_path=LOCAL_DB):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(database_path.rglob("*")):
             if path.is_file() and not path.is_symlink():
-                archive.write(path, path.relative_to(PROJECT_DIR))
+                arcname = Path("chroma_db") / path.relative_to(database_path)
+                archive.write(path, arcname)
 
-        archive.write(COLAB_CONFIG, "config.toml")
+        archive.write(config_path, "config.toml")
 
 
 def save_results(zip_path, drive_dir):
     target = Path(drive_dir) / "local-rag-results.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(zip_path, target)
+
+    fd, temp_name = tempfile.mkstemp(
+        dir=target.parent,
+        prefix=".local-rag-results-",
+        suffix=".zip.tmp",
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+
+    try:
+        shutil.copy2(zip_path, temp_path)
+        os.replace(temp_path, target)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+
     return target
 
 
@@ -275,6 +342,9 @@ def run_colab(
     print(f"Dataset files: {file_count}")
     print(f"Dataset size: {dataset_size} bytes")
 
+    if file_count == 0:
+        raise RuntimeError(f"Dataset directory contains no files: {dataset_dir}")
+
     copy_dataset(dataset_dir, LOCAL_DATASET)
 
     if fresh_index:
@@ -291,11 +361,15 @@ def run_colab(
         pull_model("all-minilm")
 
         if with_chat_model:
-            pull_model(CHAT_MODEL)
+            pull_model(get_chat_model())
 
         run_indexer()
     finally:
         ollama_process.terminate()
+        try:
+            ollama_process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            ollama_process.kill()
 
     create_results_zip(LOCAL_RESULTS, LOCAL_DB)
     saved_zip = save_results(LOCAL_RESULTS, drive_dir)

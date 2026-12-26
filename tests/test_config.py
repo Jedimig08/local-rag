@@ -20,6 +20,21 @@ class ScanRootTests(unittest.TestCase):
             ],
         )
 
+    def test_rejects_duplicate_root_names(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            parse_scan_roots([
+                {"name": "dataset", "path": "/tmp/a"},
+                {"name": "dataset", "path": "/tmp/b"},
+            ])
+
+    def test_rejects_invalid_root_names(self):
+        for bad_name in ("", "   ", "a/b", "a\\b", ".", ".."):
+            with self.subTest(name=bad_name):
+                with self.assertRaisesRegex(ValueError, "Invalid"):
+                    parse_scan_roots([
+                        {"name": bad_name, "path": "/tmp/a"},
+                    ])
+
 
 if __name__ == "__main__":
     unittest.main()

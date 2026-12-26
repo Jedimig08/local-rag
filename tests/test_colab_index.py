@@ -1,4 +1,6 @@
+import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -82,18 +84,88 @@ class ConfigTests(unittest.TestCase):
 
     def test_config_uses_named_dataset_root_and_batch_128(self):
         config = colab_index.render_config()
+        parsed = tomllib.loads(config)
 
-        self.assertIn(
-            '{ name = "dataset", path = "/content/dataset" }',
-            config,
+        self.assertEqual(
+            parsed["scan_dirs"],
+            [{"name": "dataset", "path": "/content/dataset"}],
         )
-        self.assertIn("batch_size = 128", config)
+        self.assertEqual(parsed["exclude_patterns"], [])
+        self.assertEqual(parsed["indexing"]["batch_size"], 128)
+        self.assertEqual(
+            parsed["models"]["chat"],
+            colab_index.get_chat_model(),
+        )
+
+    def test_create_results_zip_supports_external_database_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_dir = root / "chroma_db"
+            db_dir.mkdir()
+            (db_dir / "header.bin").write_text("header", encoding="utf-8")
+            config_file = root / "config.toml"
+            config_file.write_text("config", encoding="utf-8")
+            zip_path = root / "out.zip"
+
+            colab_index.create_results_zip(
+                zip_path,
+                database_path=db_dir,
+                config_path=config_file,
+            )
+
+            with zipfile.ZipFile(zip_path) as archive:
+                self.assertEqual(
+                    sorted(archive.namelist()),
+                    ["chroma_db/header.bin", "config.toml"],
+                )
+
+    def test_save_results_replaces_target_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "local-rag-results.zip"
+            src.write_bytes(b"new-zip-bytes")
+            drive = root / "drive"
+            drive.mkdir()
+            old_target = drive / "local-rag-results.zip"
+            old_target.write_bytes(b"old-zip-bytes")
+
+            saved = colab_index.save_results(src, drive)
+
+            self.assertEqual(saved, old_target)
+            self.assertEqual(saved.read_bytes(), b"new-zip-bytes")
+            leftovers = [p for p in drive.iterdir() if p.name.startswith(".")]
+            self.assertEqual(leftovers, [])
 
 
 class AutomationTests(unittest.TestCase):
 
+    def test_install_dependencies_installs_uv_when_missing(self):
+        with mock.patch.object(
+            colab_index.shutil, "which", return_value=None
+        ), mock.patch.object(
+            colab_index.subprocess, "run"
+        ) as run:
+            colab_index.install_dependencies()
+
+        self.assertEqual(
+            run.call_args_list,
+            [
+                mock.call(
+                    [sys.executable, "-m", "pip", "install", "--quiet", "uv"],
+                    check=True,
+                ),
+                mock.call(
+                    ["uv", "sync", "--python", "3.11"],
+                    cwd=colab_index.PROJECT_DIR,
+                    check=True,
+                ),
+            ],
+        )
+
     def test_install_ollama_uses_direct_binary(self):
         with mock.patch.object(
+            colab_index.shutil, "which", return_value="/usr/bin/zstd"
+        ), mock.patch.object(
             colab_index.subprocess, "run"
         ) as run:
             colab_index.install_ollama()
@@ -134,6 +206,33 @@ class AutomationTests(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_install_ollama_installs_zstd_when_missing(self):
+        with mock.patch.object(
+            colab_index.shutil, "which", return_value=None
+        ), mock.patch.object(
+            colab_index.subprocess, "run"
+        ) as run:
+            colab_index.install_ollama()
+
+        self.assertEqual(
+            run.call_args_list[:2],
+            [
+                mock.call(["apt-get", "update", "-qq"], check=True),
+                mock.call(["apt-get", "install", "-y", "-qq", "zstd"], check=True),
+            ],
+        )
+
+    def test_run_colab_fails_loudly_on_empty_dataset(self):
+        with mock.patch.object(
+            colab_index, "describe_dataset", return_value=(0, 0)
+        ), mock.patch.object(
+            colab_index, "copy_dataset"
+        ) as copy_dataset:
+            with self.assertRaisesRegex(RuntimeError, "no files"):
+                colab_index.run_colab(Path("/tmp/local-rag-colab"))
+
+        copy_dataset.assert_not_called()
 
     def test_fresh_index_and_chat_model_flags(self):
         process = mock.Mock()
